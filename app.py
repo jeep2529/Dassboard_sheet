@@ -29,37 +29,93 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+    /* พื้นหลังและความกว้างหน้า */
     .stApp {
-        background: #f3f6f8;
-        color: #18323a;
+        background: linear-gradient(135deg, #f4faf9 0%, #eef4f7 100%);
+        color: #183b3b;
     }
 
     .block-container {
         max-width: 1500px;
-        padding-top: 1.5rem;
+        padding-top: 2rem;
         padding-bottom: 3rem;
     }
 
+    /* หัวข้อ */
     h1 {
-        color: #123b3b;
-        font-weight: 750;
+        color: #123f3d;
+        font-weight: 800;
+        letter-spacing: -0.5px;
     }
 
     h2, h3 {
-        color: #174e4b;
+        color: #17645e;
+        font-weight: 700;
     }
 
+    /* การ์ดตัวเลขสรุป */
     [data-testid="stMetric"] {
         background: #ffffff;
-        border: 1px solid #dce6e5;
-        border-radius: 14px;
-        padding: 16px 18px;
-        box-shadow: 0 3px 12px rgba(20, 55, 55, 0.06);
+        border: 1px solid #d7e9e5;
+        border-radius: 18px;
+        padding: 20px 22px;
+        box-shadow: 0 6px 18px rgba(19, 72, 67, 0.08);
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    [data-testid="stMetric"]:hover {
+        transform: translateY(-3px);
+        box-shadow: 0 10px 24px rgba(19, 72, 67, 0.13);
+    }
+
+    [data-testid="stMetricLabel"] {
+        color: #526b69;
+        font-weight: 600;
     }
 
     [data-testid="stMetricValue"] {
-        color: #08766e;
-        font-weight: 750;
+        color: #087c72;
+        font-weight: 800;
+    }
+
+    /* ตัวกรองและช่องเลือก */
+    [data-testid="stSelectbox"] > div > div {
+        background: #ffffff;
+        border-radius: 10px;
+        border-color: #d5e4e1;
+    }
+
+    /* กราฟและตาราง */
+    [data-testid="stPlotlyChart"],
+    [data-testid="stDataFrame"] {
+        background: #ffffff;
+        border: 1px solid #e0eae8;
+        border-radius: 16px;
+        padding: 8px;
+        box-shadow: 0 4px 14px rgba(19, 72, 67, 0.05);
+    }
+
+    /* ปุ่ม */
+    .stButton > button,
+    .stDownloadButton > button {
+        background: #087c72;
+        color: #ffffff;
+        border: 0;
+        border-radius: 10px;
+        padding: 0.55rem 1rem;
+        font-weight: 650;
+    }
+
+    .stButton > button:hover,
+    .stDownloadButton > button:hover {
+        background: #06665f;
+        color: #ffffff;
+        border: 0;
+    }
+
+    /* เส้นแบ่ง */
+    hr {
+        border-color: #dce9e6;
     }
     </style>
     """,

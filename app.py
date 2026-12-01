@@ -9,16 +9,17 @@ from google.oauth2.service_account import Credentials
 
 
 # ==================================================
-# ตั้งค่า
+# ตั้งค่า Google Sheets
 # ==================================================
 SHEET_ID = "1m6Hcf40Pf92N80synyDSyQH5U3Ew5X00RJBE1EIaEl8"
 TAB_NAME = "MIX"
 
-SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets.readonly"
+]
 
 st.set_page_config(
     page_title="Technician Productivity",
-    page_icon="📊",
     layout="wide",
 )
 
@@ -104,39 +105,50 @@ st.markdown(
 
 
 # ==================================================
-# อ่านข้อมูลจาก Google Sheets
+# โหลดข้อมูลจาก Google Sheets
 # Cloud ใช้ Streamlit Secrets
-# ในเครื่องใช้ service_account.json
+# รันในเครื่องใช้ service_account.json
 # ==================================================
 @st.cache_data(ttl=300)
 def load_data():
-    if "gcp" in st.secrets:
-        # ใช้เมื่อ Deploy บน Streamlit Community Cloud
-        secret_value = st.secrets.get("gcp", {}).get("service_account_json")
+    secret_value = None
 
-if not secret_value or not str(secret_value).strip():
-    raise ValueError(
-        "ค่า gcp.service_account_json ว่าง "
-        "กรุณาตรวจ App settings > Secrets"
-    )
+    # พยายามอ่าน Secrets จาก Streamlit Cloud
+    try:
+        secret_value = st.secrets["gcp"]["service_account_json"]
+    except Exception:
+        secret_value = None
 
-if isinstance(secret_value, str):
-    service_account_info = json.loads(secret_value.strip())
-else:
-    service_account_info = dict(secret_value)
+    if secret_value is not None:
+        if not str(secret_value).strip():
+            raise ValueError(
+                "ค่า gcp.service_account_json ว่าง "
+                "กรุณาตรวจ App settings > Secrets"
+            )
 
-credentials = Credentials.from_service_account_info(
-    service_account_info,
-    scopes=SCOPES,
-)
+        try:
+            if isinstance(secret_value, str):
+                service_account_info = json.loads(secret_value.strip())
+            else:
+                service_account_info = dict(secret_value)
+        except (json.JSONDecodeError, TypeError, ValueError) as error:
+            raise ValueError(
+                "ค่า gcp.service_account_json ไม่ใช่ JSON ที่ถูกต้อง "
+                "กรุณาตรวจเนื้อหาใน App settings > Secrets"
+            ) from error
+
+        credentials = Credentials.from_service_account_info(
+            service_account_info,
+            scopes=SCOPES,
+        )
     else:
-        # ใช้ทดสอบในเครื่อง โดยเก็บไฟล์ไว้ในโฟลเดอร์โปรเจกต์
+        # ใช้ไฟล์นี้เฉพาะตอนทดสอบในเครื่อง
         credentials_file = Path("service_account.json")
 
         if not credentials_file.exists():
             raise FileNotFoundError(
-                "ไม่พบ service_account.json ในโฟลเดอร์โปรเจกต์ "
-                "หรือยังไม่ได้ตั้งค่า Streamlit Secrets"
+                "ไม่พบ Streamlit Secrets หรือไฟล์ service_account.json "
+                "สำหรับเชื่อมต่อ Google Sheets"
             )
 
         credentials = Credentials.from_service_account_file(
@@ -164,7 +176,7 @@ if raw.empty:
 
 # ==================================================
 # ค้นหาคอลัมน์จากชื่อหัวตาราง
-# รองรับช่องว่าง จุด และหัวตารางที่ยาวกว่าชื่อที่ระบุ
+# รองรับจุด ช่องว่าง และชื่อหัวตารางที่มีข้อความต่อท้าย
 # ==================================================
 def normalize_name(value):
     return "".join(
@@ -183,10 +195,11 @@ def find_column(possible_names):
     # ค้นหาชื่อที่ตรงกันก่อน
     for name in possible_names:
         normalized_name = normalize_name(name)
+
         if normalized_name in normalized_headers:
             return normalized_headers[normalized_name]
 
-    # ถ้าไม่ตรงทั้งหมด ให้ค้นหาหัวตารางที่ขึ้นต้นด้วยชื่อที่ระบุ
+    # จากนั้นค้นหาหัวตารางที่ขึ้นต้นด้วยชื่อที่ระบุ
     for name in possible_names:
         normalized_name = normalize_name(name)
 
@@ -252,7 +265,10 @@ missing_columns = [
 ]
 
 if missing_columns:
-    st.error("หา header ที่จำเป็นไม่พบ: " + ", ".join(missing_columns))
+    st.error(
+        "หา header ที่จำเป็นไม่พบ: "
+        + ", ".join(missing_columns)
+    )
     st.write("หัวตารางที่อ่านได้:", list(raw.columns))
     st.stop()
 
@@ -272,6 +288,7 @@ for key, source_column in source_columns.items():
 # ==================================================
 def parse_date_column(series):
     cleaned = series.astype(str).str.strip()
+
     cleaned = cleaned.replace({
         "00/00/0000": "",
         "0": "",
@@ -304,14 +321,14 @@ df["pending"] = ~df["closed"]
 
 
 # ==================================================
-# หัว Dashboard
+# ชื่อ Dashboard
 # ==================================================
 st.title("Technician Productivity")
 st.caption("Dashboard สรุปผลงานช่างจาก Google Sheets")
 
 
 # ==================================================
-# ตัวกรอง
+# ตัวกรองข้อมูล
 # ==================================================
 st.subheader("ตัวกรองข้อมูล")
 
@@ -340,7 +357,7 @@ for container, key, label in filter_settings:
             key=f"filter_{key}",
         )
 
-# ตัวกรองเดือนจาก Repair Completed (คอลัมน์ F)
+# ตัวกรองเดือนจาก Repair Completed
 repair_periods = sorted(
     df["repair"]
     .dropna()
@@ -361,11 +378,14 @@ filtered = df.copy()
 
 for key, selected_value in selected_filters.items():
     if selected_value != "ทั้งหมด":
-        filtered = filtered[filtered[key].astype(str) == selected_value]
+        filtered = filtered[
+            filtered[key].astype(str) == selected_value
+        ]
 
 if selected_period != "ทั้งหมด":
     filtered = filtered[
-        filtered["repair"].dt.to_period("M").astype(str) == selected_period
+        filtered["repair"].dt.to_period("M").astype(str)
+        == selected_period
     ]
 
 
@@ -409,13 +429,21 @@ completed_data["เดือน"] = completed_data["repair"].dt.to_period("M").a
 
 completed_monthly = completed_data.groupby("เดือน").size().to_dict()
 
-all_months = sorted(set(incoming_monthly) | set(completed_monthly))
+all_months = sorted(
+    set(incoming_monthly) | set(completed_monthly)
+)
 
 if all_months:
     monthly = pd.DataFrame({
         "เดือน": all_months,
-        "งานรับเข้า": [incoming_monthly.get(month, 0) for month in all_months],
-        "งานปิด": [completed_monthly.get(month, 0) for month in all_months],
+        "งานรับเข้า": [
+            incoming_monthly.get(month, 0)
+            for month in all_months
+        ],
+        "งานปิด": [
+            completed_monthly.get(month, 0)
+            for month in all_months
+        ],
     })
 
     monthly_chart = px.line(
@@ -433,7 +461,10 @@ if all_months:
         legend_title_text="",
     )
 
-    st.plotly_chart(monthly_chart, use_container_width=True)
+    st.plotly_chart(
+        monthly_chart,
+        use_container_width=True,
+    )
 else:
     st.info("ไม่มีข้อมูลวันที่สำหรับแสดงแนวโน้มรายเดือน")
 
@@ -463,11 +494,16 @@ with left_column:
             y="จำนวนงาน",
             color_discrete_sequence=["#08766e"],
         )
+
         status_chart.update_layout(
             plot_bgcolor="white",
             paper_bgcolor="white",
         )
-        st.plotly_chart(status_chart, use_container_width=True)
+
+        st.plotly_chart(
+            status_chart,
+            use_container_width=True,
+        )
     else:
         st.info("ไม่มีข้อมูลสถานะ")
 
@@ -510,11 +546,16 @@ with right_column:
             y="จำนวนงาน",
             color_discrete_sequence=["#d97706"],
         )
+
         aging_chart.update_layout(
             plot_bgcolor="white",
             paper_bgcolor="white",
         )
-        st.plotly_chart(aging_chart, use_container_width=True)
+
+        st.plotly_chart(
+            aging_chart,
+            use_container_width=True,
+        )
     else:
         st.info("ไม่มีงานค้างที่มีวันที่รับงาน")
 
@@ -525,6 +566,7 @@ with right_column:
 st.subheader("งานปิดแยกตาม Engineer")
 
 engineer_data = filtered[filtered["closed"]].copy()
+
 engineer_data["engineer"] = (
     engineer_data["engineer"]
     .fillna("")
@@ -550,19 +592,24 @@ if not engineer_summary.empty:
         title="จำนวนงานปิดสูงสุด 20 อันดับ",
         color_discrete_sequence=["#08766e"],
     )
+
     engineer_chart.update_layout(
         yaxis={"categoryorder": "total ascending"},
         plot_bgcolor="white",
         paper_bgcolor="white",
     )
-    st.plotly_chart(engineer_chart, use_container_width=True)
+
+    st.plotly_chart(
+        engineer_chart,
+        use_container_width=True,
+    )
 else:
     st.info("ไม่พบงานที่มีวันที่ Repair Completed")
 
 
 # ==================================================
-# ตาราง Score Productive แยกสาขา Engineer และเดือน
-# เดือนอ้างอิงจาก Repair Completed
+# ตารางคะแนน Score Productive แยก Branch_Brand,
+# Engineer และเดือนจาก Repair Completed
 # ==================================================
 st.subheader("Score Productive แยกตามสาขาและ Engineer รายเดือน")
 st.caption(
@@ -573,7 +620,11 @@ st.caption(
 score_data = filtered[filtered["repair"].notna()].copy()
 
 if not score_data.empty:
-    score_data["เดือน"] = score_data["repair"].dt.to_period("M").astype(str)
+    score_data["เดือน"] = (
+        score_data["repair"]
+        .dt.to_period("M")
+        .astype(str)
+    )
 
     score_data["Branch_Brand"] = (
         score_data["branch"]
@@ -613,7 +664,9 @@ if not score_data.empty:
         hide_index=True,
     )
 
-    score_csv = score_table.to_csv(index=False).encode("utf-8-sig")
+    score_csv = score_table.to_csv(
+        index=False
+    ).encode("utf-8-sig")
 
     st.download_button(
         label="ดาวน์โหลดตาราง Score Productive CSV",
@@ -636,7 +689,11 @@ st.subheader("รายละเอียดงาน")
 display = filtered.copy()
 
 for key in ["request", "repair"]:
-    display[key] = display[key].dt.strftime("%d/%m/%Y").fillna("")
+    display[key] = (
+        display[key]
+        .dt.strftime("%d/%m/%Y")
+        .fillna("")
+    )
 
 display = display.rename(
     columns={

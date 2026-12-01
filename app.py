@@ -1,121 +1,137 @@
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import gspread
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 from google.oauth2.service_account import Credentials
+from plotly.subplots import make_subplots
 
 
 # =========================================================
 # ตั้งค่า Google Sheets
+# (ถ้า SHEET_ID ในโค้ดเดิมต่างจากนี้ ให้ใช้ค่าเดิมที่ใช้งานได้)
 # =========================================================
 SHEET_ID = "1m6Hcf40Pf92N80synyDSyQH5U3Ew5X00RJBE1EIaEl8"
 TAB_NAME = "MIX"
+SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
+TZ = ZoneInfo("Asia/Bangkok")
 
-SCOPES = [
-    "https://www.googleapis.com/auth/spreadsheets.readonly"
-]
+# สีหลักของ Dashboard
+PRIMARY = "#0f766e"
+PRIMARY_LIGHT = "#5eead4"
+MUTED = "#cbd5e1"
+ACCENT = "#f59e0b"
+DANGER = "#dc2626"
 
 st.set_page_config(
     page_title="Technician Productivity",
+    page_icon="📊",
     layout="wide",
 )
 
 
 # =========================================================
-# รูปแบบหน้า Dashboard
+# CSS
 # =========================================================
 st.markdown(
     """
     <style>
-    /* พื้นหลังและความกว้างหน้า */
+    @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700;800&display=swap');
+
+    html, body, [class*="css"], .stApp {
+        font-family: 'Sarabun', sans-serif;
+    }
+
     .stApp {
-        background: linear-gradient(135deg, #f4faf9 0%, #eef4f7 100%);
-        color: #183b3b;
+        background: #f1f5f9;
+        color: #0f172a;
     }
 
     .block-container {
         max-width: 1500px;
-        padding-top: 2rem;
+        padding-top: 1.5rem;
         padding-bottom: 3rem;
     }
 
-    /* หัวข้อ */
-    h1 {
-        color: #123f3d;
+    .hero {
+        background: linear-gradient(120deg, #0f766e 0%, #115e59 55%, #134e4a 100%);
+        border-radius: 20px;
+        padding: 26px 32px;
+        color: white;
+        box-shadow: 0 10px 30px rgba(15, 118, 110, 0.25);
+        margin-bottom: 8px;
+    }
+
+    .hero h1 {
+        color: white;
+        margin: 0;
+        font-size: 2rem;
         font-weight: 800;
-        letter-spacing: -0.5px;
     }
 
-    h2, h3 {
-        color: #17645e;
+    .hero p {
+        color: #ccfbf1;
+        margin: 6px 0 0 0;
+        font-size: 1rem;
+    }
+
+    .section-title {
+        font-size: 1.25rem;
         font-weight: 700;
+        color: #0f172a;
+        margin: 28px 0 10px 0;
+        padding-left: 12px;
+        border-left: 5px solid #0f766e;
     }
 
-    /* การ์ดตัวเลขสรุป */
     [data-testid="stMetric"] {
         background: #ffffff;
-        border: 1px solid #d7e9e5;
-        border-radius: 18px;
-        padding: 20px 22px;
-        box-shadow: 0 6px 18px rgba(19, 72, 67, 0.08);
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-    }
-
-    [data-testid="stMetric"]:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 10px 24px rgba(19, 72, 67, 0.13);
+        border: 1px solid #e2e8f0;
+        border-radius: 16px;
+        padding: 18px 20px;
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
     }
 
     [data-testid="stMetricLabel"] {
-        color: #526b69;
+        color: #64748b;
         font-weight: 600;
     }
 
     [data-testid="stMetricValue"] {
-        color: #087c72;
+        color: #0f766e;
         font-weight: 800;
     }
 
-    /* ตัวกรองและช่องเลือก */
-    [data-testid="stSelectbox"] > div > div {
+    [data-testid="stPlotlyChart"] {
         background: #ffffff;
-        border-radius: 10px;
-        border-color: #d5e4e1;
-    }
-
-    /* กราฟและตาราง */
-    [data-testid="stPlotlyChart"],
-    [data-testid="stDataFrame"] {
-        background: #ffffff;
-        border: 1px solid #e0eae8;
+        border: 1px solid #e2e8f0;
         border-radius: 16px;
-        padding: 8px;
-        box-shadow: 0 4px 14px rgba(19, 72, 67, 0.05);
+        padding: 10px;
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
     }
 
-    /* ปุ่ม */
+    [data-testid="stSidebar"] {
+        background: #ffffff;
+        border-right: 1px solid #e2e8f0;
+    }
+
     .stButton > button,
     .stDownloadButton > button {
-        background: #087c72;
+        background: #0f766e;
         color: #ffffff;
         border: 0;
         border-radius: 10px;
-        padding: 0.55rem 1rem;
-        font-weight: 650;
+        font-weight: 600;
     }
 
     .stButton > button:hover,
     .stDownloadButton > button:hover {
-        background: #06665f;
+        background: #115e59;
         color: #ffffff;
-        border: 0;
-    }
-
-    /* เส้นแบ่ง */
-    hr {
-        border-color: #dce9e6;
     }
     </style>
     """,
@@ -123,323 +139,220 @@ st.markdown(
 )
 
 
+def section(title):
+    st.markdown(f'<div class="section-title">{title}</div>', unsafe_allow_html=True)
+
+
+def style_fig(fig, height=380, title=None):
+    fig.update_layout(
+        title=dict(text=title, font=dict(size=16, color="#0f172a")) if title else None,
+        height=height,
+        margin=dict(l=10, r=10, t=60 if title else 30, b=10),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        font=dict(family="Sarabun, sans-serif", size=13, color="#334155"),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, title_text=""),
+        hoverlabel=dict(font_family="Sarabun, sans-serif"),
+    )
+    fig.update_xaxes(showgrid=False)
+    fig.update_yaxes(gridcolor="#eef2f7")
+    return fig
+
+
+def show_chart(fig):
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+
 # =========================================================
-# เชื่อมต่อ Google Sheets และอ่านข้อมูล
+# อ่านข้อมูลจาก Google Sheets
 # =========================================================
 @st.cache_data(ttl=300)
 def load_sheet_data():
-    # อ่าน Service Account JSON จาก Streamlit Secrets
     try:
         secret_value = st.secrets["gcp"]["service_account_json"]
     except Exception as error:
-        raise ValueError(
-            "ไม่พบ gcp.service_account_json ใน App settings > Secrets"
-        ) from error
+        raise ValueError("ไม่พบ gcp.service_account_json ใน App settings > Secrets") from error
 
     try:
         if isinstance(secret_value, str):
-            service_account_info = json.loads(secret_value.strip())
+            info = json.loads(secret_value.strip())
         else:
-            service_account_info = dict(secret_value)
+            info = dict(secret_value)
     except Exception as error:
-        raise ValueError(
-            "ค่า gcp.service_account_json ไม่ใช่ JSON ที่ถูกต้อง"
-        ) from error
+        raise ValueError("ค่า gcp.service_account_json ไม่ใช่ JSON ที่ถูกต้อง") from error
 
-    credentials = Credentials.from_service_account_info(
-        service_account_info,
-        scopes=SCOPES,
-    )
-
+    credentials = Credentials.from_service_account_info(info, scopes=SCOPES)
     client = gspread.authorize(credentials)
-    spreadsheet = client.open_by_key(SHEET_ID)
-    worksheet = spreadsheet.worksheet(TAB_NAME)
-
-    # อ่านทั้งชีตเป็นตารางดิบ ไม่ใช้ get_all_records()
+    worksheet = client.open_by_key(SHEET_ID).worksheet(TAB_NAME)
     values = worksheet.get_all_values()
-
-    return values, worksheet.title
+    fetched_at = datetime.now(TZ).strftime("%d/%m/%Y %H:%M")
+    return values, worksheet.title, fetched_at
 
 
 try:
-    values, actual_tab_name = load_sheet_data()
+    values, actual_tab_name, fetched_at = load_sheet_data()
 except Exception as error:
     st.error(f"อ่านข้อมูลจาก Google Sheets ไม่สำเร็จ: {error}")
     st.stop()
 
 
-st.title("Technician Productivity")
-st.caption("Dashboard สรุปข้อมูลจาก Google Sheets")
+# =========================================================
+# ส่วนหัว
+# =========================================================
+head_left, head_right = st.columns([5, 1])
+
+with head_left:
+    st.markdown(
+        f"""
+        <div class="hero">
+            <h1>Technician Productivity Dashboard</h1>
+            <p>สรุปผลการปฏิบัติงานช่างบริการ • ข้อมูลล่าสุด {fetched_at} น.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with head_right:
+    st.write("")
+    st.write("")
+    if st.button("🔄 รีเฟรชข้อมูล", use_container_width=True):
+        load_sheet_data.clear()
+        st.rerun()
 
 
 # =========================================================
-# ตรวจว่ามีข้อมูลหรือไม่ พร้อมแสดงข้อมูลวินิจฉัย
+# เตรียมข้อมูล
 # =========================================================
-if not values:
-    st.warning(f"อ่านแท็บ `{actual_tab_name}` ได้ แต่ไม่พบค่าในเซลล์")
-    st.write(
-        "ตรวจว่าแถวแรกและข้อมูลอยู่ในแท็บนี้จริง "
-        "และข้อมูลไม่ได้อยู่ในช่วงที่ถูกซ่อนหรืออยู่ในแท็บอื่น"
-    )
+if not values or len(values) < 2:
+    st.warning(f"อ่านแท็บ `{actual_tab_name}` ได้ แต่ไม่พบแถวข้อมูล")
     st.stop()
 
-if len(values) < 2:
-    st.warning(
-        f"อ่านได้ {len(values)} แถว แต่ยังไม่มีแถวข้อมูลใต้แถวหัวตาราง"
-    )
-    st.write("ข้อมูลแถวแรกที่อ่านได้:")
-    st.code(str(values[0]))
-    st.stop()
+raw_headers = [str(v).strip() for v in values[0]]
+headers, seen = [], {}
+for i, h in enumerate(raw_headers):
+    h = h or f"คอลัมน์_{i + 1}"
+    count = seen.get(h, 0)
+    seen[h] = count + 1
+    headers.append(f"{h}_{count + 1}" if count else h)
 
-
-# แถวแรกใช้เป็นชื่อคอลัมน์
-raw_headers = [str(value).strip() for value in values[0]]
-data_rows = values[1:]
-
-
-# เติมชื่อให้คอลัมน์ที่หัวตารางว่าง และแก้ชื่อซ้ำ
-headers = []
-seen_headers = {}
-
-for index, header in enumerate(raw_headers):
-    if not header:
-        header = f"คอลัมน์_{index + 1}"
-
-    count = seen_headers.get(header, 0)
-    seen_headers[header] = count + 1
-
-    if count > 0:
-        header = f"{header}_{count + 1}"
-
-    headers.append(header)
-
-
-# ตัดแถวว่าง และทำให้ทุกแถวมีจำนวนช่องเท่ากับหัวตาราง
-normalized_rows = []
-
-for row in data_rows:
-    row = list(row)
-
-    if not any(str(cell).strip() for cell in row):
+rows = []
+for row in values[1:]:
+    if not any(str(c).strip() for c in row):
         continue
+    row = (list(row) + [""] * len(headers))[: len(headers)]
+    rows.append(row)
 
-    if len(row) < len(headers):
-        row.extend([""] * (len(headers) - len(row)))
-    elif len(row) > len(headers):
-        row = row[:len(headers)]
-
-    normalized_rows.append(row)
-
-
-raw = pd.DataFrame(normalized_rows, columns=headers)
+raw = pd.DataFrame(rows, columns=headers)
 
 if raw.empty:
-    st.warning(
-        f"พบหัวตาราง {len(headers)} คอลัมน์ แต่ไม่พบแถวข้อมูล "
-        "หลังจากแถวหัวตาราง"
-    )
-    st.write("หัวตารางที่อ่านได้:")
-    st.code(str(headers))
+    st.warning("พบหัวตาราง แต่ไม่พบแถวข้อมูล")
     st.stop()
 
 
-# แสดงจำนวนแถวและคอลัมน์ที่อ่านได้
-st.caption(
-    f"อ่านแท็บ `{actual_tab_name}` ได้ "
-    f"{len(raw):,} แถวข้อมูล และ {len(raw.columns):,} คอลัมน์"
-)
-
-
-# =========================================================
-# ค้นหาคอลัมน์โดยไม่สนตัวพิมพ์ ช่องว่าง และเครื่องหมาย
-# =========================================================
 def normalize_name(value):
-    return "".join(
-        character.lower()
-        for character in str(value)
-        if character.isalnum()
-    )
+    return "".join(c.lower() for c in str(value) if c.isalnum())
 
 
 def find_column(possible_names):
-    normalized_headers = {
-        normalize_name(column): column
-        for column in raw.columns
-    }
-
-    # หาชื่อที่ตรงกันก่อน
-    for possible_name in possible_names:
-        key = normalize_name(possible_name)
-        if key in normalized_headers:
-            return normalized_headers[key]
-
-    # ถ้าไม่ตรง ให้ลองหาหัวตารางที่ขึ้นต้นด้วยชื่อนั้น
-    for possible_name in possible_names:
-        key = normalize_name(possible_name)
-
-        for normalized_header, original_header in normalized_headers.items():
-            if normalized_header.startswith(key):
-                return original_header
-
+    normalized = {normalize_name(c): c for c in raw.columns}
+    for name in possible_names:
+        if normalize_name(name) in normalized:
+            return normalized[normalize_name(name)]
+    for name in possible_names:
+        key = normalize_name(name)
+        for norm, original in normalized.items():
+            if norm.startswith(key):
+                return original
     return None
 
 
 source_columns = {
-    "order": find_column([
-        "Service Order No.",
-        "Service Order No",
-        "Service Order N",
-        "Service Order",
-    ]),
-    "status": find_column([
-        "Status check",
-        "Status",
-    ]),
-    "request": find_column([
-        "Request Date",
-    ]),
-    "repair": find_column([
-        "Repair Completed",
-        "Repair Complete",
-        "Repair Com",
-    ]),
-    "engineer": find_column([
-        "Engineer Name",
-        "Engineer",
-    ]),
-    "branch": find_column([
-        "Branch_Brand",
-        "Branch Brand",
-        "Branch",
-    ]),
-    "product": find_column([
-        "Product type",
-        "Product Type",
-    ]),
-    "bu": find_column([
-        "Group BU",
-    ]),
-    "service_type": find_column([
-        "Service Type",
-    ]),
-    "warranty": find_column([
-        "In Out Warranty",
-        "In Out Warra",
-    ]),
-    "score": find_column([
-        "Score Productive",
-        "Score Prod",
-    ]),
+    "order": find_column(["Service Order No.", "Service Order No", "Service Order"]),
+    "status": find_column(["Status check", "Status"]),
+    "request": find_column(["Request Date"]),
+    "repair": find_column(["Repair Completed", "Repair Complete", "Repair Com"]),
+    "engineer": find_column(["Engineer Name", "Engineer"]),
+    "branch": find_column(["Branch_Brand", "Branch Brand", "Branch"]),
+    "product": find_column(["Product type", "Product Type"]),
+    "bu": find_column(["Group BU"]),
+    "service_type": find_column(["Service Type"]),
+    "warranty": find_column(["In Out Warranty", "In Out Warra"]),
+    "score": find_column(["Score Productive", "Score Prod"]),
 }
 
-
-# สร้างตารางมาตรฐาน ถ้าหาคอลัมน์ใดไม่เจอให้ใส่ค่าว่าง
 df = pd.DataFrame(index=raw.index)
-
-for standard_name, original_name in source_columns.items():
-    if original_name is not None:
-        df[standard_name] = raw[original_name]
-    else:
-        df[standard_name] = ""
+for key, col in source_columns.items():
+    df[key] = raw[col] if col is not None else ""
 
 
-# =========================================================
-# แปลงวันที่และคะแนน
-# =========================================================
 def parse_date_column(series):
-    cleaned = series.astype(str).str.strip()
-
-    cleaned = cleaned.replace({
-        "": "",
-        "00/00/0000": "",
-        "0": "",
-        "nan": "",
-        "NaT": "",
-        "None": "",
-    })
-
-    return pd.to_datetime(
-        cleaned,
-        dayfirst=True,
-        errors="coerce",
+    cleaned = series.astype(str).str.strip().replace(
+        {"00/00/0000": "", "0": "", "nan": "", "NaT": "", "None": ""}
     )
+    return pd.to_datetime(cleaned, dayfirst=True, errors="coerce")
+
+
+def clean_text(series, empty_label):
+    return series.fillna("").astype(str).str.strip().replace({"": empty_label, "nan": empty_label})
 
 
 df["request"] = parse_date_column(df["request"])
 df["repair"] = parse_date_column(df["repair"])
-
 df["score"] = pd.to_numeric(
-    df["score"]
-    .astype(str)
-    .str.replace(",", "", regex=False)
-    .str.strip(),
+    df["score"].astype(str).str.replace(",", "", regex=False).str.strip(),
     errors="coerce",
 ).fillna(0)
-
 df["closed"] = df["repair"].notna()
 df["pending"] = ~df["closed"]
 
+today = pd.Timestamp(datetime.now(TZ).date())
+
 
 # =========================================================
-# ตัวกรอง
+# ตัวกรอง (แถบด้านซ้าย)
 # =========================================================
-st.subheader("ตัวกรองข้อมูล")
+with st.sidebar:
+    st.markdown("### 🎯 ตัวกรองข้อมูล")
 
-col1, col2, col3, col4, col5 = st.columns(5)
+    selected_filters = {}
+    for key, label in [
+        ("branch", "ศูนย์บริการ"),
+        ("bu", "Group BU"),
+        ("product", "ประเภทสินค้า"),
+        ("engineer", "Engineer"),
+    ]:
+        options = sorted({
+            str(v).strip() for v in df[key].dropna()
+            if str(v).strip() and str(v).lower() != "nan"
+        })
+        selected_filters[key] = st.selectbox(label, ["ทั้งหมด"] + options, key=f"f_{key}")
 
-filter_definitions = [
-    (col1, "branch", "ศูนย์บริการ"),
-    (col2, "bu", "Group BU"),
-    (col3, "product", "ประเภทสินค้า"),
-    (col4, "engineer", "Engineer"),
-]
-
-selected_filters = {}
-
-for container, key, label in filter_definitions:
-    options = sorted({
-        str(value).strip()
-        for value in df[key].dropna()
-        if str(value).strip() and str(value).lower() != "nan"
-    })
-
-    with container:
-        selected_filters[key] = st.selectbox(
-            label,
-            ["ทั้งหมด"] + options,
-            key=f"filter_{key}",
-        )
-
-
-repair_months = sorted(
-    df["repair"]
-    .dropna()
-    .dt.to_period("M")
-    .astype(str)
-    .unique(),
-    reverse=True,
-)
-
-with col5:
-    selected_month = st.selectbox(
-        "เดือนที่ปิดงาน",
-        ["ทั้งหมด"] + repair_months,
-        key="filter_month",
+    repair_months = sorted(
+        df["repair"].dropna().dt.to_period("M").astype(str).unique(),
+        reverse=True,
     )
+    selected_month = st.selectbox("เดือนที่ปิดงาน", ["ทั้งหมด"] + repair_months)
 
+    st.markdown("---")
+    st.markdown("### ⚙️ การแสดงผล")
+    trend_range = st.select_slider(
+        "ช่วงกราฟแนวโน้ม (เดือน)",
+        options=[6, 12, 18, 24, "ทั้งหมด"],
+        value=12,
+    )
+    target_rate = st.slider("เป้าหมาย % ปิดงาน", 50, 100, 95)
 
 filtered = df.copy()
-
-for key, selected_value in selected_filters.items():
-    if selected_value != "ทั้งหมด":
-        filtered = filtered[
-            filtered[key].astype(str).str.strip() == selected_value
-        ]
+for key, value in selected_filters.items():
+    if value != "ทั้งหมด":
+        filtered = filtered[filtered[key].astype(str).str.strip() == value]
 
 if selected_month != "ทั้งหมด":
-    filtered = filtered[
-        filtered["repair"].dt.to_period("M").astype(str) == selected_month
-    ]
+    filtered = filtered[filtered["repair"].dt.to_period("M").astype(str) == selected_month]
+
+if filtered.empty:
+    st.info("ไม่พบข้อมูลตามตัวกรองที่เลือก")
+    st.stop()
 
 
 # =========================================================
@@ -448,319 +361,273 @@ if selected_month != "ทั้งหมด":
 total_jobs = len(filtered)
 closed_jobs = int(filtered["closed"].sum())
 pending_jobs = total_jobs - closed_jobs
-close_rate = (closed_jobs / total_jobs * 100) if total_jobs else 0
+close_rate = closed_jobs / total_jobs * 100 if total_jobs else 0
 
-kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+tat = (filtered["repair"] - filtered["request"]).dt.days
+tat = tat[(tat.notna()) & (tat >= 0)]
+avg_tat = tat.mean() if not tat.empty else 0
 
-kpi1.metric("งานทั้งหมด", f"{total_jobs:,}")
-kpi2.metric("งานปิดแล้ว", f"{closed_jobs:,}")
-kpi3.metric("งานค้าง", f"{pending_jobs:,}")
-kpi4.metric("% ปิดงาน", f"{close_rate:.1f}%")
+pending_data = filtered[filtered["pending"] & filtered["request"].notna()].copy()
+pending_data["age"] = (today - pending_data["request"]).dt.days.clip(lower=0)
+over_14 = int((pending_data["age"] > 14).sum())
 
-if filtered.empty:
-    st.info("ไม่พบข้อมูลตามตัวกรองที่เลือก")
-    st.stop()
+section("ภาพรวมผลการดำเนินงาน")
+k1, k2, k3, k4, k5, k6 = st.columns(6)
+k1.metric("งานทั้งหมด", f"{total_jobs:,}")
+k2.metric("งานปิดแล้ว", f"{closed_jobs:,}")
+k3.metric("งานค้าง", f"{pending_jobs:,}")
+k4.metric(
+    "% ปิดงาน",
+    f"{close_rate:.1f}%",
+    delta=f"{close_rate - target_rate:+.1f}% เทียบเป้า",
+)
+k5.metric("เวลาซ่อมเฉลี่ย", f"{avg_tat:.1f} วัน")
+k6.metric(
+    "งานค้าง > 14 วัน",
+    f"{over_14:,}",
+    delta="ต้องติดตาม" if over_14 else "ปกติ",
+    delta_color="inverse" if over_14 else "off",
+)
 
 
 # =========================================================
-# แนวโน้มงานรับเข้าและงานปิดรายเดือน
+# แนวโน้มรายเดือน (แท่ง + เส้น % ปิดงาน)
 # =========================================================
-st.subheader("แนวโน้มงานรายเดือน")
+section("แนวโน้มงานรับเข้าและงานปิดรายเดือน")
 
-incoming = filtered[filtered["request"].notna()].copy()
-incoming["เดือน"] = incoming["request"].dt.to_period("M").astype(str)
+incoming = filtered.dropna(subset=["request"]).groupby(
+    filtered["request"].dt.to_period("M")
+).size()
+completed = filtered.dropna(subset=["repair"]).groupby(
+    filtered["repair"].dt.to_period("M")
+).size()
 
-completed = filtered[filtered["repair"].notna()].copy()
-completed["เดือน"] = completed["repair"].dt.to_period("M").astype(str)
+monthly = pd.concat(
+    [incoming.rename("incoming"), completed.rename("completed")], axis=1
+).fillna(0).sort_index()
 
-incoming_counts = incoming.groupby("เดือน").size().to_dict()
-completed_counts = completed.groupby("เดือน").size().to_dict()
+if trend_range != "ทั้งหมด":
+    monthly = monthly.tail(int(trend_range))
 
-months = sorted(set(incoming_counts) | set(completed_counts))
+if not monthly.empty:
+    monthly["rate"] = (monthly["completed"] / monthly["incoming"].where(monthly["incoming"] > 0) * 100)
 
-if months:
-    monthly = pd.DataFrame({
-        "เดือน": months,
-        "งานรับเข้า": [incoming_counts.get(month, 0) for month in months],
-        "งานปิด": [completed_counts.get(month, 0) for month in months],
-    })
+    labels = [p.strftime("%b %Y") for p in monthly.index]
+    current_period = today.to_period("M")
+    has_partial = monthly.index[-1] == current_period
+    if has_partial:
+        labels[-1] = labels[-1] + "*"
 
-    chart = px.line(
-        monthly,
-        x="เดือน",
-        y=["งานรับเข้า", "งานปิด"],
-        markers=True,
-        color_discrete_sequence=["#e07a12", "#08766e"],
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(
+        go.Bar(
+            x=labels, y=monthly["incoming"], name="งานรับเข้า",
+            marker_color=MUTED,
+            hovertemplate="รับเข้า: %{y:,.0f}<extra></extra>",
+        ),
+        secondary_y=False,
     )
-
-    chart.update_layout(
-        plot_bgcolor="white",
-        paper_bgcolor="white",
-        legend_title_text="",
+    fig.add_trace(
+        go.Bar(
+            x=labels, y=monthly["completed"], name="งานปิด",
+            marker_color=PRIMARY,
+            text=monthly["completed"], texttemplate="%{text:,.0f}",
+            textposition="outside", textfont=dict(size=11),
+            hovertemplate="ปิด: %{y:,.0f}<extra></extra>",
+        ),
+        secondary_y=False,
     )
+    fig.add_trace(
+        go.Scatter(
+            x=labels, y=monthly["rate"], name="% ปิด/รับเข้า",
+            mode="lines+markers", line=dict(color=ACCENT, width=3),
+            marker=dict(size=8),
+            hovertemplate="%{y:.1f}%<extra></extra>",
+        ),
+        secondary_y=True,
+    )
+    fig.update_layout(barmode="group", bargap=0.25)
+    fig.update_yaxes(title_text="จำนวนงาน", secondary_y=False)
+    fig.update_yaxes(title_text="% ปิดงาน", ticksuffix="%", showgrid=False,
+                     rangemode="tozero", secondary_y=True)
+    show_chart(style_fig(fig, height=430))
 
-    st.plotly_chart(chart, use_container_width=True)
+    if has_partial:
+        st.caption("* เดือนปัจจุบันยังไม่ครบเดือน ตัวเลขจึงต่ำกว่าเดือนอื่นตามปกติ")
 else:
-    st.info("ไม่มีวันที่ที่อ่านได้สำหรับสร้างกราฟรายเดือน")
+    st.info("ไม่มีวันที่ที่อ่านได้สำหรับสร้างกราฟ")
 
 
 # =========================================================
-# กราฟสถานะและอายุงานค้าง
+# อายุงานค้าง + สัดส่วนประเภทสินค้า
 # =========================================================
+section("สถานะงานค้างและสัดส่วนสินค้า")
 left, right = st.columns(2)
 
 with left:
-    st.subheader("จำนวนงานแยกตามสถานะ")
-
-    status_counts = (
-        filtered["status"]
-        .fillna("")
-        .astype(str)
-        .str.strip()
-        .replace("", "ไม่ระบุ")
-        .value_counts()
-        .rename_axis("สถานะ")
-        .reset_index(name="จำนวนงาน")
-    )
-
-    if not status_counts.empty:
-        status_chart = px.bar(
-            status_counts,
-            x="สถานะ",
-            y="จำนวนงาน",
-            color_discrete_sequence=["#08766e"],
+    if not pending_data.empty:
+        age_labels = ["0–3 วัน", "4–7 วัน", "8–14 วัน", "มากกว่า 14 วัน"]
+        pending_data["bucket"] = pd.cut(
+            pending_data["age"], bins=[-1, 3, 7, 14, float("inf")], labels=age_labels
         )
-        status_chart.update_layout(
-            plot_bgcolor="white",
-            paper_bgcolor="white",
+        aging = (
+            pending_data["bucket"].value_counts(sort=False)
+            .reindex(age_labels, fill_value=0)
+            .rename_axis("ช่วงอายุ").reset_index(name="จำนวนงาน")
         )
-        st.plotly_chart(status_chart, use_container_width=True)
+        fig = px.bar(
+            aging, x="จำนวนงาน", y="ช่วงอายุ", orientation="h",
+            color="ช่วงอายุ", text="จำนวนงาน",
+            color_discrete_map={
+                "0–3 วัน": "#16a34a",
+                "4–7 วัน": "#eab308",
+                "8–14 วัน": "#f97316",
+                "มากกว่า 14 วัน": DANGER,
+            },
+        )
+        fig.update_traces(texttemplate="%{text:,}", textposition="outside", cliponaxis=False)
+        fig.update_layout(showlegend=False)
+        fig.update_yaxes(categoryorder="array", categoryarray=age_labels[::-1], title=None)
+        show_chart(style_fig(fig, height=360, title="อายุงานค้าง (นับจากวันรับงาน)"))
     else:
-        st.info("ไม่มีข้อมูลสถานะ")
-
+        st.success("ไม่มีงานค้าง 🎉")
 
 with right:
-    st.subheader("อายุงานค้าง")
+    product_counts = clean_text(filtered["product"], "ไม่ระบุ").value_counts()
+    if len(product_counts) > 7:
+        product_counts = pd.concat([
+            product_counts.head(7),
+            pd.Series({"อื่น ๆ": product_counts.iloc[7:].sum()}),
+        ])
+    product_df = product_counts.rename_axis("ประเภทสินค้า").reset_index(name="จำนวนงาน")
 
-    pending_data = filtered[
-        filtered["pending"] & filtered["request"].notna()
-    ].copy()
+    fig = px.pie(
+        product_df, names="ประเภทสินค้า", values="จำนวนงาน", hole=0.6,
+        color_discrete_sequence=px.colors.qualitative.Safe,
+    )
+    fig.update_traces(textinfo="percent", textposition="inside",
+                      hovertemplate="%{label}: %{value:,} งาน<extra></extra>")
+    fig.add_annotation(text=f"<b>{total_jobs:,}</b><br>งาน", showarrow=False,
+                       font=dict(size=18, color="#0f172a"))
+    fig.update_layout(legend=dict(orientation="v", x=1.0, y=0.5))
+    show_chart(style_fig(fig, height=360, title="สัดส่วนงานตามประเภทสินค้า"))
 
-    if not pending_data.empty:
-        today = pd.Timestamp.today().normalize()
 
-        pending_data["อายุงาน (วัน)"] = (
-            today - pending_data["request"]
-        ).dt.days.clip(lower=0)
+# =========================================================
+# % ปิดงานรายศูนย์ + Top 10 Engineer
+# =========================================================
+section("ประสิทธิภาพรายศูนย์และช่าง")
+left, right = st.columns(2)
 
-        pending_data["ช่วงอายุ"] = pd.cut(
-            pending_data["อายุงาน (วัน)"],
-            bins=[-1, 3, 7, 14, float("inf")],
-            labels=[
-                "0–3 วัน",
-                "4–7 วัน",
-                "8–14 วัน",
-                "มากกว่า 14 วัน",
-            ],
+with left:
+    branch_df = filtered.assign(branch_name=clean_text(filtered["branch"], "ไม่ระบุ"))
+    branch_summary = (
+        branch_df.groupby("branch_name")
+        .agg(total=("closed", "size"), closed=("closed", "sum"))
+        .reset_index()
+    )
+    branch_summary["rate"] = branch_summary["closed"] / branch_summary["total"] * 100
+    branch_summary = branch_summary.sort_values("total", ascending=False).head(15)
+    branch_summary = branch_summary.sort_values("rate")
+
+    colors = [PRIMARY if r >= target_rate else DANGER for r in branch_summary["rate"]]
+    fig = go.Figure(go.Bar(
+        x=branch_summary["rate"], y=branch_summary["branch_name"], orientation="h",
+        marker_color=colors,
+        text=[f"{r:.1f}%" for r in branch_summary["rate"]], textposition="outside",
+        customdata=branch_summary[["total", "closed"]],
+        hovertemplate="%{y}<br>% ปิด: %{x:.1f}%<br>งานทั้งหมด: %{customdata[0]:,}"
+                      "<br>ปิดแล้ว: %{customdata[1]:,}<extra></extra>",
+        cliponaxis=False,
+    ))
+    fig.add_vline(x=target_rate, line_dash="dash", line_color=ACCENT,
+                  annotation_text=f"เป้า {target_rate}%", annotation_position="top")
+    fig.update_xaxes(range=[0, 110], ticksuffix="%")
+    height = max(360, 32 * len(branch_summary) + 80)
+    show_chart(style_fig(fig, height=height,
+                         title="% ปิดงานรายศูนย์ (แดง = ต่ำกว่าเป้า)"))
+
+with right:
+    eng_df = filtered[filtered["closed"]].assign(
+        engineer_name=lambda d: clean_text(d["engineer"], "ไม่ระบุชื่อช่าง")
+    )
+    eng_summary = (
+        eng_df.groupby("engineer_name").size()
+        .reset_index(name="จำนวนงานปิด")
+        .sort_values("จำนวนงานปิด", ascending=False)
+        .head(10)
+    )
+    if not eng_summary.empty:
+        fig = px.bar(
+            eng_summary, x="จำนวนงานปิด", y="engineer_name", orientation="h",
+            text="จำนวนงานปิด", color="จำนวนงานปิด",
+            color_continuous_scale=[PRIMARY_LIGHT, PRIMARY],
         )
-
-        aging_counts = (
-            pending_data["ช่วงอายุ"]
-            .value_counts(sort=False)
-            .rename_axis("ช่วงอายุ")
-            .reset_index(name="จำนวนงาน")
-        )
-
-        aging_chart = px.bar(
-            aging_counts,
-            x="ช่วงอายุ",
-            y="จำนวนงาน",
-            color_discrete_sequence=["#d97706"],
-        )
-        aging_chart.update_layout(
-            plot_bgcolor="white",
-            paper_bgcolor="white",
-        )
-        st.plotly_chart(aging_chart, use_container_width=True)
+        fig.update_traces(texttemplate="%{text:,}", textposition="outside", cliponaxis=False)
+        fig.update_layout(coloraxis_showscale=False)
+        fig.update_yaxes(categoryorder="total ascending", title=None)
+        show_chart(style_fig(fig, height=height, title="Top 10 Engineer (จำนวนงานปิด)"))
     else:
-        st.info("ไม่มีงานค้างที่มีวันที่รับงาน")
+        st.info("ไม่พบงานที่ปิดแล้ว")
 
 
 # =========================================================
-# งานปิดแยกตาม Engineer
+# รายละเอียด (แยกเป็นแท็บ)
 # =========================================================
-st.subheader("งานปิดแยกตาม Engineer")
+section("ข้อมูลเชิงลึก")
+tab1, tab2, tab3 = st.tabs(["📈 Score Productive รายเดือน", "📋 รายละเอียดงาน", "🔍 ตรวจสอบข้อมูล"])
 
-engineer_data = filtered[filtered["closed"]].copy()
+with tab1:
+    score_data = filtered[filtered["repair"].notna()].copy()
+    if not score_data.empty:
+        score_data["เดือน"] = score_data["repair"].dt.to_period("M").astype(str)
+        score_data["Branch_Brand"] = clean_text(score_data["branch"], "ไม่ระบุสาขา")
+        score_data["Engineer"] = clean_text(score_data["engineer"], "ไม่ระบุชื่อช่าง")
 
-engineer_data["engineer"] = (
-    engineer_data["engineer"]
-    .fillna("")
-    .astype(str)
-    .str.strip()
-    .replace("", "ไม่ระบุชื่อช่าง")
-)
+        score_table = score_data.pivot_table(
+            index=["Branch_Brand", "Engineer"], columns="เดือน",
+            values="score", aggfunc="sum", fill_value=0,
+        )
+        score_table = score_table.reindex(sorted(score_table.columns), axis=1)
+        score_table["รวมคะแนน"] = score_table.sum(axis=1)
+        score_table = score_table.sort_values("รวมคะแนน", ascending=False).reset_index()
 
-engineer_summary = (
-    engineer_data
-    .groupby("engineer")
-    .size()
-    .reset_index(name="จำนวนงานปิด")
-    .sort_values("จำนวนงานปิด", ascending=False)
-    .head(20)
-)
+        st.dataframe(score_table, use_container_width=True, hide_index=True)
+        st.download_button(
+            "ดาวน์โหลดตารางคะแนน CSV",
+            score_table.to_csv(index=False).encode("utf-8-sig"),
+            "score_productive_by_month.csv", "text/csv",
+        )
+    else:
+        st.info("ไม่พบข้อมูลที่มีวันที่ Repair Completed")
 
-if not engineer_summary.empty:
-    engineer_chart = px.bar(
-        engineer_summary,
-        x="จำนวนงานปิด",
-        y="engineer",
-        orientation="h",
-        color_discrete_sequence=["#08766e"],
-    )
-    engineer_chart.update_layout(
-        yaxis={"categoryorder": "total ascending"},
-        plot_bgcolor="white",
-        paper_bgcolor="white",
-    )
-    st.plotly_chart(engineer_chart, use_container_width=True)
-else:
-    st.info("ไม่พบงานที่มีวันที่ Repair Completed")
+with tab2:
+    display = filtered.copy()
+    for c in ["request", "repair"]:
+        display[c] = display[c].dt.strftime("%d/%m/%Y").fillna("")
 
-
-# =========================================================
-# Score Productive แยกตามสาขาและ Engineer รายเดือน
-# =========================================================
-st.subheader("Score Productive แยกตามสาขาและ Engineer รายเดือน")
-
-score_data = filtered[filtered["repair"].notna()].copy()
-
-if not score_data.empty:
-    score_data["เดือน"] = score_data["repair"].dt.to_period("M").astype(str)
-
-    score_data["Branch_Brand"] = (
-        score_data["branch"]
-        .fillna("")
-        .astype(str)
-        .str.strip()
-        .replace("", "ไม่ระบุสาขา")
-    )
-
-    score_data["Engineer"] = (
-        score_data["engineer"]
-        .fillna("")
-        .astype(str)
-        .str.strip()
-        .replace("", "ไม่ระบุชื่อช่าง")
-    )
-
-    score_table = score_data.pivot_table(
-        index=["Branch_Brand", "Engineer"],
-        columns="เดือน",
-        values="score",
-        aggfunc="sum",
-        fill_value=0,
-    )
-
-    score_table = score_table.reindex(
-        sorted(score_table.columns),
-        axis=1,
-    )
-
-    score_table["รวมคะแนน"] = score_table.sum(axis=1)
-    score_table = score_table.reset_index()
-
-    st.dataframe(
-        score_table,
-        use_container_width=True,
-        hide_index=True,
-    )
-
-    st.download_button(
-        label="ดาวน์โหลดตารางคะแนน CSV",
-        data=score_table.to_csv(index=False).encode("utf-8-sig"),
-        file_name="score_productive_by_month.csv",
-        mime="text/csv",
-    )
-else:
-    st.info("ไม่พบข้อมูลที่มีวันที่ Repair Completed")
-
-
-# =========================================================
-# ตารางรายละเอียดและดาวน์โหลด
-# =========================================================
-st.subheader("รายละเอียดงาน")
-
-display = filtered.copy()
-
-for date_column in ["request", "repair"]:
-    display[date_column] = (
-        display[date_column]
-        .dt.strftime("%d/%m/%Y")
-        .fillna("")
-    )
-
-display = display.rename(
-    columns={
-        "order": "Service Order No.",
-        "status": "Status check",
-        "request": "Request Date",
-        "repair": "Repair Completed",
-        "engineer": "Engineer Name",
-        "branch": "Branch_Brand",
-        "product": "Product type",
-        "bu": "Group BU",
-        "service_type": "Service Type",
-        "warranty": "In Out Warranty",
+    display = display.rename(columns={
+        "order": "Service Order No.", "status": "Status check",
+        "request": "Request Date", "repair": "Repair Completed",
+        "engineer": "Engineer Name", "branch": "Branch_Brand",
+        "product": "Product type", "bu": "Group BU",
+        "service_type": "Service Type", "warranty": "In Out Warranty",
         "score": "Score Productive",
-    }
-)
+    })
+    cols = [
+        "Service Order No.", "Status check", "Request Date", "Repair Completed",
+        "Engineer Name", "Branch_Brand", "Product type", "Group BU",
+        "Service Type", "In Out Warranty", "Score Productive",
+    ]
+    st.dataframe(display[cols], use_container_width=True, hide_index=True)
+    st.download_button(
+        "ดาวน์โหลดข้อมูล CSV",
+        display[cols].to_csv(index=False).encode("utf-8-sig"),
+        "mix_dashboard_data.csv", "text/csv",
+    )
 
-display_columns = [
-    "Service Order No.",
-    "Status check",
-    "Request Date",
-    "Repair Completed",
-    "Engineer Name",
-    "Branch_Brand",
-    "Product type",
-    "Group BU",
-    "Service Type",
-    "In Out Warranty",
-    "Score Productive",
-]
-
-display_columns = [
-    column for column in display_columns
-    if column in display.columns
-]
-
-st.dataframe(
-    display[display_columns],
-    use_container_width=True,
-    hide_index=True,
-)
-
-st.download_button(
-    label="ดาวน์โหลดข้อมูล CSV",
-    data=display[display_columns].to_csv(index=False).encode("utf-8-sig"),
-    file_name="mix_dashboard_data.csv",
-    mime="text/csv",
-)
-
-
-# =========================================================
-# ข้อมูลวินิจฉัย เผื่อหัวตารางไม่ตรงกับที่โค้ดคาดไว้
-# =========================================================
-with st.expander("ตรวจสอบข้อมูลที่อ่านได้"):
+with tab3:
     st.write("ชื่อแท็บ:", actual_tab_name)
-    st.write("จำนวนแถวข้อมูล:", len(raw))
+    st.write("จำนวนแถวข้อมูล:", f"{len(raw):,}")
     st.write("หัวตารางที่อ่านได้:")
     st.code(str(list(raw.columns)))
-
-    st.write("ตัวอย่างข้อมูล 3 แถวแรก:")
-    st.dataframe(
-        raw.head(3),
-        use_container_width=True,
-        hide_index=True,
-    )

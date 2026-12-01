@@ -112,17 +112,23 @@ st.markdown(
 def load_data():
     if "gcp" in st.secrets:
         # ใช้เมื่อ Deploy บน Streamlit Community Cloud
-        secret_value = st.secrets["gcp"]["service_account_json"]
+        secret_value = st.secrets.get("gcp", {}).get("service_account_json")
 
-        if isinstance(secret_value, str):
-            service_account_info = json.loads(secret_value)
-        else:
-            service_account_info = dict(secret_value)
+if not secret_value or not str(secret_value).strip():
+    raise ValueError(
+        "ค่า gcp.service_account_json ว่าง "
+        "กรุณาตรวจ App settings > Secrets"
+    )
 
-        credentials = Credentials.from_service_account_info(
-            service_account_info,
-            scopes=SCOPES,
-        )
+if isinstance(secret_value, str):
+    service_account_info = json.loads(secret_value.strip())
+else:
+    service_account_info = dict(secret_value)
+
+credentials = Credentials.from_service_account_info(
+    service_account_info,
+    scopes=SCOPES,
+)
     else:
         # ใช้ทดสอบในเครื่อง โดยเก็บไฟล์ไว้ในโฟลเดอร์โปรเจกต์
         credentials_file = Path("service_account.json")
